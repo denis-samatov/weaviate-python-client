@@ -16,7 +16,7 @@ The historical audit above did not run the new checks described below. These bou
 
 ## Contribution contracts (2026-10-30)
 
-This branch backports the author's upstream [read-only backup permission contribution #2186](https://github.com/weaviate/weaviate-python-client/pull/2186), because this fork's default base predates that merge. The upstream authorship is retained. `Permissions.backup(read=True)` emits `read_backups`; the existing default and `manage=True` behavior is preserved. Server enforcement needs Weaviate 1.40 or newer and has not been exercised here.
+This branch backports the author's upstream [read-only backup permission contribution #2186](https://github.com/weaviate/weaviate-python-client/pull/2186), because this fork's default base predates that merge. The upstream authorship is retained. `Permissions.backup(collection='Books', read=True)` emits `read_backups`; the existing default and `manage=True` behavior is preserved. Server enforcement needs Weaviate 1.40 or newer and has not been exercised here.
 
 ```sh
 python -m pip install --require-hashes -r requirements-ci.lock
