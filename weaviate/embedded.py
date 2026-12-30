@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import os
 import platform
@@ -12,6 +13,7 @@ import urllib.request
 import warnings
 import zipfile
 from abc import abstractmethod
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -51,6 +53,30 @@ def get_random_port() -> int:
     port_num = int(sock.getsockname()[1])
     sock.close()
     return port_num
+
+
+def _get_cluster_port(reserved: set[int]) -> int:
+    """Probe the entire default cluster range before handing it to the server."""
+    for _ in range(32):
+        first = get_random_port()
+        ports = range(first, first + 4)
+        if ports[-1] > 65535 or not reserved.isdisjoint(ports):
+            continue
+
+        # Gossip uses UDP as well as TCP. Hold all probes together, then release
+        # them for the child process. A concurrent bind after this is still possible.
+        try:
+            with ExitStack() as stack:
+                for port in ports:
+                    sock = stack.enter_context(socket.socket())
+                    sock.bind(("", port))
+                udp = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                udp.bind(("", first))
+                return first
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+                raise
+    raise WeaviateStartUpError("Could not find four available ports for embedded Weaviate")
 
 
 class _EmbeddedBase:
@@ -219,7 +245,21 @@ class _EmbeddedBase:
         my_env.setdefault("PROFILING_PORT", str(get_random_port()))
         # Limitation with weaviate server requires setting
         # data_bind_port to gossip_bind_port + 1
-        gossip_bind_port = get_random_port()
+        overrides = self.options.additional_env_vars or {}
+        port_keys = (
+            "PROFILING_PORT",
+            "GRPC_PORT",
+            "CLUSTER_GOSSIP_BIND_PORT",
+            "CLUSTER_DATA_BIND_PORT",
+            "RAFT_PORT",
+            "RAFT_INTERNAL_RPC_PORT",
+        )
+        reserved = {self.options.port, self.grpc_port}
+        for key in port_keys:
+            value = overrides.get(key, my_env.get(key, ""))
+            if value.isdecimal():
+                reserved.add(int(value))
+        gossip_bind_port = _get_cluster_port(reserved)
         data_bind_port = gossip_bind_port + 1
         my_env.setdefault("CLUSTER_GOSSIP_BIND_PORT", str(gossip_bind_port))
         my_env.setdefault("CLUSTER_DATA_BIND_PORT", str(data_bind_port))
@@ -227,17 +267,7 @@ class _EmbeddedBase:
         my_env.setdefault("RAFT_BOOTSTRAP_EXPECT", str(1))
         my_env.setdefault("CLUSTER_IN_LOCALHOST", str(True))
 
-        # Each call to `get_random_port()` will likely result in
-        # a port 1 higher than the last time it was called. With
-        # this, we end up with raft_port == gossip_bind_port + 1,
-        # which is the same as data_bind_port. This kind of
-        # configuration leads to failed cross cluster communication.
-        # Although the current version of embedded does not support
-        # multi-node instances, the backup process communication
-        # passes through the internal cluster server, and will fail.
-        #
-        # So we here we ensure that raft_port never collides with
-        # data_bind_port.
+        # Keep both Raft defaults separate from the adjacent cluster data port.
         raft_port = data_bind_port + 1
         raft_internal_rpc_port = raft_port + 1
         my_env.setdefault("RAFT_PORT", str(raft_port))
