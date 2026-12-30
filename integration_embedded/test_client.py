@@ -144,18 +144,24 @@ def test_embedded_startup_with_blocked_http_port(tmp_path_factory: pytest.TempPa
         client.close()
 
 
-def test_embedded_startup_with_blocked_grpc_port(tmp_path_factory: pytest.TempPathFactory) -> None:
+def test_embedded_startup_with_blocked_grpc_port(
+    tmp_path_factory: pytest.TempPathFactory, unused_tcp_port: int
+) -> None:
     client = weaviate.connect_to_embedded(
         port=8099,
-        grpc_port=50150,
+        grpc_port=unused_tcp_port,
         environment_variables={"DISABLE_TELEMETRY": "true"},
         persistence_data_path=tmp_path_factory.mktemp("data"),
         binary_path=tmp_path_factory.mktemp("bin"),
     )
     try:
-        with pytest.raises(weaviate.exceptions.WeaviateStartUpError):
+        with pytest.raises(
+            weaviate.exceptions.WeaviateStartUpError, match=f"grpc:{unused_tcp_port}"
+        ):
             weaviate.connect_to_embedded(
-                port=8100, grpc_port=50150, environment_variables={"DISABLE_TELEMETRY": "true"}
+                port=8100,
+                grpc_port=unused_tcp_port,
+                environment_variables={"DISABLE_TELEMETRY": "true"},
             )
     finally:
         client.close()
