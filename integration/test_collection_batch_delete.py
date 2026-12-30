@@ -115,14 +115,24 @@ def test_delete_by_time_metadata(collection_factory: CollectionFactory) -> None:
     )
 
     uuid1 = collection.data.insert(properties={})
-    uuid2 = collection.data.insert(properties={})
-
     obj1 = collection.query.fetch_object_by_id(uuid=uuid1)
+    assert obj1 is not None and obj1.metadata.creation_time is not None
+
+    # The inclusive filter also removes objects created in the same millisecond.
+    for _ in range(10):
+        uuid2 = collection.data.insert(properties={})
+        obj2 = collection.query.fetch_object_by_id(uuid=uuid2)
+        assert obj2 is not None and obj2.metadata.creation_time is not None
+        if obj2.metadata.creation_time > obj1.metadata.creation_time:
+            break
+    else:
+        pytest.fail("No object was created after the deletion cutoff")
 
     collection.data.delete_many(
         where=Filter.by_creation_time().less_or_equal(obj1.metadata.creation_time)
     )
 
+    assert collection.query.fetch_object_by_id(uuid=uuid1) is None
     assert len(collection) == 1
     assert collection.query.fetch_object_by_id(uuid=uuid2) is not None
 
